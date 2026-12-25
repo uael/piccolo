@@ -940,15 +940,11 @@ impl<'gc, 'a> LuaFrame<'gc, 'a> {
                 let fixed_params = proto.fixed_params as usize;
                 let stack_size = proto.stack_size as usize;
 
+                self.state.stack.truncate(bottom + 1 + arg_count);
                 let base = if arg_count > fixed_params {
-                    self.state.stack.truncate(bottom + 1 + arg_count);
                     self.state.stack[bottom + 1..].rotate_left(fixed_params);
                     bottom + 1 + (arg_count - fixed_params)
                 } else {
-                    if arg_count < fixed_params {
-                        self.state.stack[bottom + 1 + arg_count..bottom + 1 + fixed_params]
-                            .fill(Value::Nil);
-                    }
                     bottom + 1
                 };
 
