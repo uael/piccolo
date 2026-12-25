@@ -33,17 +33,22 @@ pub fn load_string<'gc>(ctx: Context<'gc>) {
                     string: &[u8],
                     i: i64,
                     j: Option<i64>,
-                ) -> Result<&[u8], std::num::TryFromIntError> {
+                ) -> &[u8] {
+                    // An index past `usize` is past the end of each string.
+                    fn index(i: u64) -> usize {
+                        i.try_into().unwrap_or(usize::MAX)
+                    }
+
                     let i = match i {
-                        i if i > 0 => i.saturating_sub(1).try_into()?,
+                        i if i > 0 => index(i.unsigned_abs() - 1),
                         0 => 0,
-                        i => string.len().saturating_sub(i.unsigned_abs().try_into()?),
+                        i => string.len().saturating_sub(index(i.unsigned_abs())),
                     };
                     let j = if let Some(j) = j {
                         if j >= 0 {
-                            j.try_into()?
+                            index(j.unsigned_abs())
                         } else {
-                            let j: usize = j.unsigned_abs().try_into()?;
+                            let j = index(j.unsigned_abs());
                             string.len().saturating_sub(j.saturating_sub(1))
                         }
                     } else {
@@ -51,22 +56,22 @@ pub fn load_string<'gc>(ctx: Context<'gc>) {
                     }
                     .clamp(0, string.len());
 
-                    Ok(if i >= j || i >= string.len() {
+                    if i >= j || i >= string.len() {
                         &[]
                     } else {
                         &string[i..j]
-                    })
+                    }
                 }
 
                 let (string, i, j) = stack.consume::<(Value, i64, Option<i64>)>(ctx)?;
                 let string = match string {
                     Value::Integer(int) => {
-                        ctx.intern(operate_sub(int.to_string().as_bytes(), i, j)?)
+                        ctx.intern(operate_sub(int.to_string().as_bytes(), i, j))
                     }
                     Value::Number(num) => {
-                        ctx.intern(operate_sub(num.to_string().as_bytes(), i, j)?)
+                        ctx.intern(operate_sub(num.to_string().as_bytes(), i, j))
                     }
-                    Value::String(string) => ctx.intern(operate_sub(string.as_bytes(), i, j)?),
+                    Value::String(string) => ctx.intern(operate_sub(string.as_bytes(), i, j)),
                     v => {
                         return Err(format!(
                             "Bad argument to sub: expected string, got {}",

@@ -180,13 +180,17 @@ impl<S: AsRef<[u8]>> Constant<S> {
     }
 
     pub fn shift_left(&self, rhs: &Self) -> Option<Self> {
-        Some(Self::Integer(self.to_integer()? << rhs.to_integer()?))
+        Some(Self::Integer(shift_left(
+            self.to_integer()?,
+            rhs.to_integer()?,
+        )))
     }
 
     pub fn shift_right(&self, rhs: &Self) -> Option<Self> {
-        Some(Self::Integer(
-            (self.to_integer()? as u64 >> rhs.to_integer()? as u64) as i64,
-        ))
+        Some(Self::Integer(shift_left(
+            self.to_integer()?,
+            rhs.to_integer()?.wrapping_neg(),
+        )))
     }
 
     // Comparison operators
@@ -226,6 +230,15 @@ impl<S: AsRef<[u8]>> Constant<S> {
             (Self::String(a), Self::String(b)) => a.as_ref() <= b.as_ref(),
             (a, b) => a.to_number()? <= b.to_number()?,
         })
+    }
+}
+
+// Shifts are logical, a negative shift goes the other way, and a shift of 64 bits or more gives 0.
+fn shift_left(i: i64, by: i64) -> i64 {
+    match by {
+        0..=63 => ((i as u64) << by) as i64,
+        -63..=-1 => ((i as u64) >> -by) as i64,
+        _ => 0,
     }
 }
 

@@ -113,11 +113,11 @@ pub fn load_base<'gc>(ctx: Context<'gc>) {
             let ind = stack.get(0);
             if let Some(n) = ind.to_integer() {
                 if n >= 1 {
-                    let last = (n as usize).min(stack.len());
+                    let last = usize::try_from(n).unwrap_or(usize::MAX).min(stack.len());
                     stack.drain(0..last);
                     return Ok(CallbackReturn::Return);
                 } else if n < 0 {
-                    let inverse_index = n.unsigned_abs() as usize;
+                    let inverse_index = usize::try_from(n.unsigned_abs()).unwrap_or(usize::MAX);
                     let len = stack.len();
                     if inverse_index < len {
                         stack.drain(0..len - inverse_index);
@@ -231,7 +231,7 @@ pub fn load_base<'gc>(ctx: Context<'gc>) {
 
     let inext = Callback::from_fn(&ctx, |ctx, _, mut stack| {
         let (table, index): (Value, Option<i64>) = stack.consume(ctx)?;
-        let next_index = index.unwrap_or(0) + 1;
+        let next_index = index.unwrap_or(0).wrapping_add(1);
         Ok(match meta_ops::index(ctx, table, next_index.into())? {
             MetaResult::Value(v) => {
                 if !v.is_nil() {

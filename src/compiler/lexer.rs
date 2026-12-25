@@ -894,6 +894,10 @@ pub fn read_integer(s: &[u8]) -> Option<i64> {
 pub fn read_dec_integer(s: &[u8]) -> Option<i64> {
     let (is_neg, s) = read_neg(s);
 
+    if s.is_empty() {
+        return None;
+    }
+
     let mut i: i64 = 0;
     for &c in s {
         let d = from_digit(c)? as i64;
@@ -909,6 +913,10 @@ pub fn read_dec_integer(s: &[u8]) -> Option<i64> {
 
 pub fn read_hex_integer(s: &[u8]) -> Option<i64> {
     let (is_neg, s) = read_neg(s);
+
+    if s.len() < 3 {
+        return None;
+    }
 
     if s[0] != b'0' || (s[1] != b'x' && s[1] != b'X') {
         return None;

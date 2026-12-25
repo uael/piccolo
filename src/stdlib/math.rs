@@ -41,7 +41,7 @@ pub fn load_math<'gc>(ctx: Context<'gc>) {
         "abs",
         callback("abs", &ctx, |_, v: Value| {
             Some(if let Value::Integer(i) = v {
-                Value::Integer(i.abs())
+                Value::Integer(i.wrapping_abs())
             } else {
                 v.to_number()?.abs().into()
             })

@@ -288,13 +288,16 @@ pub(super) fn run_vm<'gc>(
                     registers.stack_frame[base.0 as usize + 2],
                 ) {
                     (Value::Integer(index), Value::Integer(limit), Value::Integer(step)) => {
-                        let index = index + step;
+                        // A loop ends where its index would overflow. `NumericForPrep` can also wrap,
+                        // to an index that is past the limit, and the addition then undoes this.
+                        let last = index;
+                        let (index, overflow) = index.overflowing_add(step);
                         registers.stack_frame[base.0 as usize] = Value::Integer(index);
 
                         let past_end = if step < 0 {
-                            index < limit
+                            index < limit || (overflow && last >= limit)
                         } else {
-                            limit < index
+                            limit < index || (overflow && last <= limit)
                         };
                         if !past_end {
                             *registers.pc = add_offset(*registers.pc, jump);
