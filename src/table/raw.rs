@@ -149,7 +149,7 @@ impl<'gc> RawTable<'gc> {
             const USIZE_BITS: usize = mem::size_of::<usize>() * 8;
 
             // Count of array-candidate elements based on the highest bit in the index
-            let mut array_counts = [0; USIZE_BITS];
+            let mut array_counts = [0; USIZE_BITS + 1];
             // Total count of all array-candidate elements
             let mut array_total = 0;
 
@@ -229,12 +229,7 @@ impl<'gc> RawTable<'gc> {
             } else {
                 // If we aren't growing the array, we're adding a new element to the map that won't
                 // fit in the advertised capacity. We explicitly double the map size here.
-                self.map.raw_table_mut().reserve(old_map_size, |(key, _)| {
-                    self.hash_builder.hash_one(
-                        key.live_key()
-                            .expect("all keys must be live when table is grown"),
-                    )
-                });
+                self.reserve_map(old_map_size);
             }
 
             // Now we can insert the new key value pair
@@ -242,7 +237,12 @@ impl<'gc> RawTable<'gc> {
                 Some(index) if index < self.array.len() => {
                     return Ok(mem::replace(&mut self.array[index], value));
                 }
-                _ => set_reserved_value(&mut self.map, hash, table_key, value),
+                _ => {
+                    // Moving keys to the array does not always make space in the map: an erased
+                    // slot can stay unusable until the map is rehashed.
+                    self.reserve_map(1);
+                    set_reserved_value(&mut self.map, hash, table_key, value)
+                }
             }
         })
     }
@@ -392,6 +392,7 @@ impl<'gc> RawTable<'gc> {
 
     pub fn reserve_map(&mut self, additional: usize) {
         if additional > self.map.capacity() - self.map.len() {
+            // Dead keys cannot be hashed again, so they must go before the map is rehashed.
             self.map.retain(|_, v| !v.is_nil());
 
             self.map.raw_table_mut().reserve(additional, |(key, _)| {
