@@ -106,9 +106,8 @@ pub(super) fn run_vm<'gc>(
             }
 
             Operation::LoadNil { dest, count } => {
-                for i in dest.0..dest.0 + count {
-                    registers.stack_frame[i as usize] = Value::Nil;
-                }
+                let dest = dest.0 as usize;
+                registers.stack_frame[dest..dest + count as usize].fill(Value::Nil);
             }
 
             Operation::NewTable {

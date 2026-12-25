@@ -489,12 +489,13 @@ impl<S: StringInterner> Compiler<S> {
 
         let count = self.push_arguments(returns)?;
         self.current_function.operations.push(Operation::Return {
+            // Only a return of no values can find each register in use, and it reads none.
             start: RegisterIndex(
                 self.current_function
                     .register_allocator
                     .stack_top()
                     .try_into()
-                    .unwrap(),
+                    .unwrap_or(u8::MAX),
             ),
             count,
         });

@@ -1144,7 +1144,8 @@ where
     }
 }
 
-const MAX_RECURSION: usize = 200;
+// Release builds need up to 3.6 KB of stack for each level, and a host can have as little as 1 MB.
+const MAX_RECURSION: usize = 100;
 
 // Priority lower than any unary or binary operator.
 const MIN_PRIORITY: u8 = 0;
