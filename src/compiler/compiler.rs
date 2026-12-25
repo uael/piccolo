@@ -860,6 +860,8 @@ impl<S: StringInterner> Compiler<S> {
                 ));
             }
         } else {
+            // The values are evaluated before the new names begin.
+            let mut locals = Vec::with_capacity(name_len);
             for i in 0..val_len {
                 let expr = self.expression(&local_statement.values[i])?;
 
@@ -873,18 +875,17 @@ impl<S: StringInterner> Compiler<S> {
                     let dest = self.expr_push_count(expr, names_left)?;
 
                     for j in 0..names_left {
-                        self.current_function.locals.push((
+                        locals.push((
                             local_statement.names[val_len - 1 + j as usize].clone(),
                             RegisterIndex(dest.0 + j),
                         ));
                     }
                 } else {
                     let reg = self.expr_discharge(expr, ExprDestination::PushNew)?;
-                    self.current_function
-                        .locals
-                        .push((local_statement.names[i].clone(), reg));
+                    locals.push((local_statement.names[i].clone(), reg));
                 }
             }
+            self.current_function.locals.extend(locals);
         }
 
         Ok(())
@@ -935,71 +936,145 @@ impl<S: StringInterner> Compiler<S> {
         let val_len = assignment.values.len();
         assert!(val_len != 0);
 
+        // One variable of a target, or the table and the key of one field.
+        enum Place<S> {
+            Variable(VariableDescriptor<S>),
+            Field(ExprDescriptor<S>, ExprDescriptor<S>),
+        }
+
         fn assign<'a, S: StringInterner>(
             this: &'a mut Compiler<S>,
-            target: &AssignmentTarget<S::String>,
+            target: Place<S::String>,
             expr: ExprDescriptor<S::String>,
         ) -> Result<(), CompileErrorKind> {
             match target {
-                AssignmentTarget::Name(name) => match this.find_variable(name.clone())? {
-                    VariableDescriptor::Local(dest) => {
-                        this.expr_discharge(expr, ExprDestination::Register(dest))?;
-                    }
-                    VariableDescriptor::UpValue(dest) => {
-                        let (source, source_is_temp) = this.expr_any_register(expr)?;
-                        this.current_function
-                            .operations
-                            .push(Operation::SetUpValue { source, dest });
-                        if source_is_temp {
-                            this.current_function.register_allocator.free(source);
-                        }
-                    }
-                    VariableDescriptor::Global(name) => {
-                        let env = this.get_environment()?;
-                        let key = ExprDescriptor::Constant(Constant::String(name));
-                        this.set_table(env, key, expr)?;
-                    }
-                },
-
-                AssignmentTarget::Field(table, field) => {
-                    let table = this.suffixed_expression(table)?;
-                    let key = match field {
-                        FieldSuffix::Named(name) => {
-                            ExprDescriptor::Constant(Constant::String(name.clone()))
-                        }
-                        FieldSuffix::Indexed(idx) => this.expression(idx)?,
-                    };
-                    this.set_table(table, key, expr)?;
+                Place::Variable(VariableDescriptor::Local(dest)) => {
+                    this.expr_discharge(expr, ExprDestination::Register(dest))?;
                 }
+                Place::Variable(VariableDescriptor::UpValue(dest)) => {
+                    let (source, source_is_temp) = this.expr_any_register(expr)?;
+                    this.current_function
+                        .operations
+                        .push(Operation::SetUpValue { source, dest });
+                    if source_is_temp {
+                        this.current_function.register_allocator.free(source);
+                    }
+                }
+                Place::Variable(VariableDescriptor::Global(name)) => {
+                    let env = this.get_environment()?;
+                    let key = ExprDescriptor::Constant(Constant::String(name));
+                    this.set_table(env, key, expr)?;
+                }
+                Place::Field(table, key) => this.set_table(table, key, expr)?,
             }
             Ok(())
         }
 
-        for i in 0..val_len {
-            let expr = self.expression(&assignment.values[i])?;
+        // Evaluates `expr` now, so that no assignment to one of the locals `assigned` changes it.
+        // Pushes the register that holds it to `temps`, if it needs one.
+        fn evaluate<S: StringInterner>(
+            this: &mut Compiler<S>,
+            expr: ExprDescriptor<S::String>,
+            assigned: &[RegisterIndex],
+            temps: &mut Vec<RegisterIndex>,
+        ) -> Result<ExprDescriptor<S::String>, CompileErrorKind> {
+            match expr {
+                ExprDescriptor::Constant(_) => return Ok(expr),
+                ExprDescriptor::Variable(VariableDescriptor::Local(register))
+                    if !assigned.contains(&register) =>
+                {
+                    return Ok(expr);
+                }
+                _ => {}
+            }
+            let register = this.expr_discharge(expr, ExprDestination::AllocateNew)?;
+            temps.push(register);
+            Ok(ExprDescriptor::Variable(VariableDescriptor::Local(
+                register,
+            )))
+        }
 
+        let mut targets = Vec::with_capacity(target_len);
+        for target in &assignment.targets {
+            targets.push(match target {
+                AssignmentTarget::Name(name) => Place::Variable(self.find_variable(name.clone())?),
+                AssignmentTarget::Field(table, field) => {
+                    let table = self.suffixed_expression(table)?;
+                    let key = match field {
+                        FieldSuffix::Named(name) => {
+                            ExprDescriptor::Constant(Constant::String(name.clone()))
+                        }
+                        FieldSuffix::Indexed(idx) => self.expression(idx)?,
+                    };
+                    Place::Field(table, key)
+                }
+            });
+        }
+
+        if target_len == 1 && val_len == 1 {
+            let expr = self.expression(&assignment.values[0])?;
+            // Not into the register of a local at once, which the value can read.
+            let value = self.expr_push_count(expr, 1)?;
+            let expr = ExprDescriptor::Variable(VariableDescriptor::Local(value));
+            assign(self, targets.remove(0), expr)?;
+            self.current_function
+                .register_allocator
+                .pop_to(value.0 as u16);
+            return Ok(());
+        }
+
+        // All tables, keys and values are evaluated before the first assignment, since a value can
+        // read a variable that this statement assigns.
+        let assigned: Vec<RegisterIndex> = targets
+            .iter()
+            .filter_map(|target| match target {
+                Place::Variable(VariableDescriptor::Local(register)) => Some(*register),
+                _ => None,
+            })
+            .collect();
+        let mut temps = Vec::new();
+        for target in &mut targets {
+            if let Place::Field(table, key) = target {
+                for part in [table, key] {
+                    let expr = mem::replace(part, ExprDescriptor::Constant(Constant::Nil));
+                    *part = evaluate(self, expr, &assigned, &mut temps)?;
+                }
+            }
+        }
+
+        let mut values = Vec::with_capacity(target_len);
+        let mut results = None;
+        for (i, value) in assignment.values.iter().enumerate() {
+            let expr = self.expression(value)?;
             if i >= target_len {
                 let reg = self.expr_discharge(expr, ExprDestination::AllocateNew)?;
                 self.current_function.register_allocator.free(reg);
-            } else if i == val_len - 1 {
-                let top = self.current_function.register_allocator.stack_top();
-
-                let targets_left = (1 + target_len - val_len)
+            } else if i == val_len - 1 && target_len > val_len {
+                let count = (1 + target_len - val_len)
                     .try_into()
                     .map_err(|_| CompileErrorKind::Registers)?;
-                let results = self.expr_push_count(expr, targets_left)?;
-
-                for j in 0..targets_left {
-                    let expr = ExprDescriptor::Variable(VariableDescriptor::Local(RegisterIndex(
-                        results.0 + j,
-                    )));
-                    assign(self, &assignment.targets[val_len - 1 + j as usize], expr)?;
-                }
-
-                self.current_function.register_allocator.pop_to(top);
+                let first = self.expr_push_count(expr, count)?;
+                results = Some(first);
+                values.extend((0..count).map(|j| {
+                    ExprDescriptor::Variable(VariableDescriptor::Local(RegisterIndex(first.0 + j)))
+                }));
             } else {
-                assign(self, &assignment.targets[i], expr)?;
+                values.push(evaluate(self, expr, &assigned, &mut temps)?);
             }
+        }
+
+        // From the last to the first, as PUC-Rio Lua does.
+        for (target, value) in targets.into_iter().zip(values).rev() {
+            assign(self, target, value)?;
+        }
+
+        if let Some(first) = results {
+            self.current_function
+                .register_allocator
+                .pop_to(first.0 as u16);
+        }
+        for register in temps.into_iter().rev() {
+            self.current_function.register_allocator.free(register);
         }
 
         Ok(())

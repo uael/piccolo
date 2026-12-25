@@ -23,6 +23,8 @@ fn the_last_registers_are_used_or_refused() {
         "return (select(3, 5, 6, l1 == nil and 7 or 0, 8))",
         "return select('#', 1, 2, 3, 4, 5, 6, 7)",
         "local t = {1, 2, 3, 4, 5, 6, 7} return #t",
+        "local x, y = 3, 7 x, y = y, x return x",
+        "local t, x = {}, 7 t.a, t[x], x = x, t return t.a",
         "for i = 7, 9 do return i end",
         "for _, v in pairs({7}) do return v end",
         "local function f() return l1 end return f() or 7",
